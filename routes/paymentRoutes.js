@@ -10,7 +10,7 @@ router.post('/initiate', authMiddleware, paymentController.initiatePayment);
 router.post('/verify', paymentController.verifyPayment);
 
 // Route for Razorpay Webhooks (background fulfillment)
-router.post('/webhook', express.raw({ type: 'application/json' }), paymentController.razorpayWebhook);
+router.post('/webhook', paymentController.razorpayWebhook);
 
 // Route to download the PDF receipt
 router.get('/receipt/:registrationId', paymentController.downloadReceipt);
