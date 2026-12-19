@@ -26,23 +26,41 @@ const razorpay = new Razorpay({
  * Creates a Razorpay order and returns its details to the frontend.
  */
 const initiatePayment = async (req, res) => {
-    console.log("Backend: Received request body for initiatePayment:", req.body);
+    // Do not log participant PII or payment details.
 
     try {
         const sourceData = req.sourceTokenPayload || {};
-        const { orderDetails, participantInfo, conferenceId, conferenceName, totalAmount } = req.body;
+        const { orderDetails, participantInfo, conferenceId, conferenceName } = req.body;
+        const conferenceType = req.body.conferenceType || "hybrid";
+        const category = req.body.category || "academic";
 
-        if (!orderDetails || !Array.isArray(orderDetails) || orderDetails.length === 0) {
-            return res.status(400).json({ message: "Invalid order details" });
+        if (!participantInfo || typeof participantInfo !== "object" ||
+            !participantInfo.fullName || !participantInfo.email ||
+            !Array.isArray(orderDetails) || orderDetails.length === 0) {
+            return res.status(400).json({ message: "Participant details and valid order details are required." });
+        }
+        if (!["hybrid", "webinar"].includes(conferenceType) || !["academic", "business"].includes(category)) {
+            return res.status(400).json({ message: "Invalid conference type or registration category." });
         }
 
-        // Determine sourceSite from payload or use a default if bypass/direct
-        const sourceSiteId = sourceData.sourceId || conferenceId || 'unknown_source';
+        // Derive prices on the server; never trust a client-supplied total or item price.
+        const normalizedItems = orderDetails.map((item) => {
+            const name = typeof item?.name === "string" ? item.name : "";
+            const quantity = Number(item?.quantity ?? 1);
+            const unitPrice = pricing[conferenceType]?.[category]?.[name];
+            if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20 || !Number.isFinite(unitPrice)) {
+                throw new Error("Invalid or unavailable order item.");
+            }
+            return { name, quantity, price: unitPrice };
+        });
+        const totalAmount = normalizedItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+        const amount = Math.round(totalAmount * 100);
+        const currency = "USD";
+        if (!Number.isSafeInteger(amount) || amount <= 0) {
+            return res.status(400).json({ message: "Invalid payment amount." });
+        }
 
-        // Calculate total amount in smallest currency unit (paise for INR, cents for USD)
-        // Note: You can switch to INR if required by Razorpay account config
-        const amount = Math.round(totalAmount * 100); 
-        const currency = "USD"; // USD transactions do not support UPI/QR in Razorpay
+        const sourceSiteId = sourceData.sourceId || conferenceId || 'unknown_source';
 
         // Create initial registration record
         const newRegistration = new Registration({
@@ -55,10 +73,10 @@ const initiatePayment = async (req, res) => {
             country: participantInfo.country,
             university: participantInfo.university,
             affiliation: participantInfo.affiliation,
-            plan: orderDetails.map(item => item.name).join(' + '),
-            orderDetails: orderDetails,
-            type: "hybrid", // Defaulting as placeholder, adapt if provided in body
-            category: "academic", // Defaulting as placeholder
+            plan: normalizedItems.map(item => item.name).join(' + '),
+            orderDetails: normalizedItems,
+            type: conferenceType,
+            category: category
             sourceSite: sourceSiteId,
             conferenceName: conferenceName,
             conferenceDate: req.body.conferenceDate,
@@ -80,7 +98,8 @@ const initiatePayment = async (req, res) => {
         // Save razorpay order ID and amount to registration for receipt generation later
         newRegistration.paymentDetails = { 
             razorpayOrderId: order.id,
-            amountTotal: totalAmount, // Save totalAmount for receipt
+            amountTotal: totalAmount,
+            amountPaise: amount,
             currency: currency
         };
         await newRegistration.save();
@@ -222,15 +241,36 @@ const fulfillPayment = async (registrationId, razorpay_order_id, razorpay_paymen
  */
 const verifyPayment = async (req, res) => {
     try {
-        const { razorpay_payment_id, razorpay_order_id, razorpay_signature, registrationId } = req.body;
+        const { razorpay_payment_id, razorpay_order_id, razorpay_signature, registrationId } = req.body || {};
+        if (!registrationId || !razorpay_payment_id || !razorpay_order_id ||
+            typeof razorpay_signature !== "string" || !process.env.RAZORPAY_KEY_SECRET) {
+            return res.status(400).json({ message: "Required payment verification details are missing." });
+        }
 
-        const generatedSignature = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+        const generatedSignature = crypto.createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
             .update(razorpay_order_id + "|" + razorpay_payment_id)
-            .digest('hex');
-
-        if (generatedSignature !== razorpay_signature) {
-            console.error("❌ Invalid Razorpay signature");
+            .digest();
+        const suppliedSignature = Buffer.from(razorpay_signature, "hex");
+        if (suppliedSignature.length !== generatedSignature.length ||
+            !crypto.timingSafeEqual(generatedSignature, suppliedSignature)) {
             return res.status(400).json({ message: "Invalid payment signature" });
+        }
+
+        const pendingRegistration = await Registration.findOne({
+            _id: registrationId,
+            status: "pending_payment",
+            "paymentDetails.razorpayOrderId": razorpay_order_id
+        });
+        if (!pendingRegistration) {
+            return res.status(400).json({ message: "Payment order does not match this registration." });
+        }
+
+        const verifiedPayment = await razorpay.payments.fetch(razorpay_payment_id);
+        if (verifiedPayment.order_id !== razorpay_order_id ||
+            verifiedPayment.status !== "captured" ||
+            verifiedPayment.amount !== pendingRegistration.paymentDetails.amountPaise ||
+            verifiedPayment.currency !== pendingRegistration.paymentDetails.currency) {
+            return res.status(400).json({ message: "Payment is not captured or does not match the registration amount." });
         }
 
         const registration = await fulfillPayment(registrationId, razorpay_order_id, razorpay_payment_id, razorpay_signature);
@@ -259,27 +299,26 @@ const razorpayWebhook = async (req, res) => {
             return res.status(500).send("Webhook secret not configured.");
         }
 
-        const signature = req.headers['x-razorpay-signature'];
-        
-        // Since express.json() is configured globally before this route, req.body is already an object.
-        const bodyStr = JSON.stringify(req.body);
+        const signature = req.headers["x-razorpay-signature"];
+        if (!Buffer.isBuffer(req.body) || typeof signature !== "string") {
+            return res.status(400).send("Raw webhook body and signature are required.");
+        }
 
-        const expectedSignature = crypto.createHmac('sha256', webhookSecret)
-            .update(bodyStr)
-            .digest('hex');
-
-        // Prevent timing attacks using crypto.timingSafeEqual
-        const isSignatureValid = crypto.timingSafeEqual(
-            Buffer.from(expectedSignature),
-            Buffer.from(signature)
-        );
-
-        if (!isSignatureValid) {
-            console.error("❌ Invalid Razorpay webhook signature");
+        const expectedSignature = crypto.createHmac("sha256", webhookSecret)
+            .update(req.body)
+            .digest();
+        const suppliedSignature = Buffer.from(signature, "hex");
+        if (suppliedSignature.length !== expectedSignature.length ||
+            !crypto.timingSafeEqual(expectedSignature, suppliedSignature)) {
             return res.status(400).send("Invalid signature");
         }
 
-        const event = req.body;
+        let event;
+        try {
+            event = JSON.parse(req.body.toString("utf8"));
+        } catch {
+            return res.status(400).send("Invalid webhook JSON");
+        }
 
         if (event.event === 'payment.captured' || event.event === 'order.paid') {
             const paymentEntity = event.payload.payment.entity;
