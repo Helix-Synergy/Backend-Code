@@ -128,11 +128,9 @@ app.options("*", cors(corsOptions));
 // BODY PARSERS
 // =========================
 
-// Stripe webhook
-app.use(
-  "/api/payment/stripe-webhook",
-  express.raw({ type: "application/json" })
-);
+// Payment webhooks must receive the exact raw bytes for signature verification.
+app.use("/api/payment/webhook", express.raw({ type: "application/json" }));
+app.use("/api/payment/stripe-webhook", express.raw({ type: "application/json" }));
 
 // Global parsers
 app.use(express.json());
