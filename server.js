@@ -21,6 +21,7 @@ const router2 = require("./routes/helixsyngeryrouter");
 const chatbotRoutes = require("./routes/chatbotRoutes");
 const paymentRoutes = require("./routes/paymentRoutes");
 const registrationRoutes = require("./routes/registrationRoutes");
+const adminAuthRoutes = require("./routes/adminAuthRoutes");
 
 const app = express();
 app.set('trust proxy', 1); // Trust first proxy for accurate rate limiting IP detection
@@ -144,15 +145,10 @@ app.use(cookieParser());
 // MONGODB CONNECTION
 // =========================
 
-mongoose
-  .connect(process.env.MONGO_URI)
-  .then(() => {
-    console.log("✅ MongoDB connected");
-  })
-  .catch((err) => {
-    console.log("❌ MongoDB connection error:", err);
-    process.exit(1);
-  });
+if (!process.env.MONGO_URI) throw new Error("MONGO_URI is required.");
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+  throw new Error("JWT_SECRET must be configured with at least 32 characters.");
+}
 
 // SQLite initialization has been removed. Visitor counting now relies solely on MongoDB.
 
@@ -160,6 +156,9 @@ mongoose
 // =========================
 // ROUTES
 // =========================
+
+// Dashboard authentication (short-lived server-issued JWT)
+app.use("/api/admin", adminAuthRoutes);
 
 // Payment Routes
 app.use("/api/payment", paymentRoutes);
@@ -256,9 +255,17 @@ io.on("connection", (socket) => {
 // START SERVER
 // =========================
 
-server.listen(PORT, () => {
-  console.log(`🚀 Server running on port ${PORT}`);
-});
+async function startServer() {
+  try {
+    await mongoose.connect(process.env.MONGO_URI);
+    console.log("✅ MongoDB connected");
+    server.listen(PORT, () => console.log(`🚀 Server running on port ${PORT}`));
+  } catch (error) {
+    console.error("❌ Startup failed:", error.message);
+    process.exit(1);
+  }
+}
+startServer();
 
 
 // =========================
