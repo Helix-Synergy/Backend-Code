@@ -1,6 +1,7 @@
 // // routes/abstractRoutes.js
 // const express = require('express');
-// const router = express.Router(); // Create an Express router
+// const router = express.Router();
+const adminDashboardAuth = require("../middlewares/adminDashboardAuth"); // Create an Express router
 // const nodemailer = require('nodemailer');
 // const multer = require('multer');
 
@@ -189,7 +190,7 @@ router.post("/abstract-submission", upload.single("abstract"), async (req, res) 
 /**
  * GET: All Abstracts (Admin Dashboard)
  */
-router.get("/abstracts", async (req, res) => {
+router.get("/abstracts", adminDashboardAuth, async (req, res) => {
   try {
     const abstracts = await Abstract.find().select("-abstractFile.data").sort({ createdAt: -1 });
     res.status(200).json(abstracts);
@@ -202,7 +203,7 @@ router.get("/abstracts", async (req, res) => {
 /**
  * GET: Abstracts by Website Domain
  */
-router.get("/abstracts/domain/:domain", async (req, res) => {
+router.get("/abstracts/domain/:domain", adminDashboardAuth, async (req, res) => {
   try {
     const domain = req.params.domain;
 
@@ -222,7 +223,7 @@ router.get("/abstracts/domain/:domain", async (req, res) => {
 /**
  * GET: Download PDF
  */
-router.get("/abstracts/file/:id", async (req, res) => {
+router.get("/abstracts/file/:id", adminDashboardAuth, async (req, res) => {
   try {
     const record = await Abstract.findById(req.params.id);
 
