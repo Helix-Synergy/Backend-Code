@@ -202,7 +202,7 @@ router.post("/brochure-download", upload.none(), async (req, res) => {
 });
 
 // --- API Route to Fetch Brochure Downloads for Admin Dashboard ---
-router.get("/brochure-download/:domain", async (req, res) => {
+router.get("/brochure-download/:domain", adminDashboardAuth, async (req, res) => {
   try {
     const { domain } = req.params;
     let query = { websiteDomain: domain };

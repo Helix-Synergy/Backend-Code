@@ -100,6 +100,7 @@ const express = require("express");
 const router = express.Router();
 const multer = require("multer");
 const ContactModel = require("../models/contactmodel");
+const adminDashboardAuth = require("../middlewares/adminDashboardAuth");
 
 // Configure multer to handle form data (no file uploads)
 const upload = multer();
@@ -134,7 +135,7 @@ router.post("/contact", upload.none(), async (req, res) => {
 });
 
 // --- GET: Fetch all contact submissions for admin dashboard ---
-router.get("/contacts", async (req, res) => {
+router.get("/contacts", adminDashboardAuth, async (req, res) => {
   try {
     const contacts = await ContactModel.find().sort({ createdAt: -1 }); // latest first
    return  res.status(200).json(contacts);
@@ -145,7 +146,7 @@ router.get("/contacts", async (req, res) => {
 });
 
 // --- Optional GET: Filter by websiteDomain ---
-router.get("/contacts/:domain", async (req, res) => {
+router.get("/contacts/:domain", adminDashboardAuth, async (req, res) => {
   try {
     const { domain } = req.params;
     const contacts = await ContactModel.find({ websiteDomain: domain }).sort({ createdAt: -1 });

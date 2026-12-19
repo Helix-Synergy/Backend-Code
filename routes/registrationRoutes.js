@@ -1,9 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const Registration = require('../models/Registration');
+const adminDashboardAuth = require('../middlewares/adminDashboardAuth');
 
 // Route to get all registrations for a specific domain
-router.get('/domain/:domain', async (req, res) => {
+router.get('/domain/:domain', adminDashboardAuth, async (req, res) => {
     try {
         const { domain } = req.params;
         const registrations = await Registration.find({ sourceSite: domain }).sort({ registrationDate: -1 });
@@ -15,7 +16,7 @@ router.get('/domain/:domain', async (req, res) => {
 });
 
 // Route to get all registrations across all domains (optional, if needed for admin dashboard)
-router.get('/', async (req, res) => {
+router.get('/', adminDashboardAuth, async (req, res) => {
     try {
         const registrations = await Registration.find().sort({ registrationDate: -1 });
         res.status(200).json(registrations);
