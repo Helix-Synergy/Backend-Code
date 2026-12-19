@@ -76,7 +76,7 @@ const initiatePayment = async (req, res) => {
             plan: normalizedItems.map(item => item.name).join(' + '),
             orderDetails: normalizedItems,
             type: conferenceType,
-            category: category
+            category: category,
             sourceSite: sourceSiteId,
             conferenceName: conferenceName,
             conferenceDate: req.body.conferenceDate,
