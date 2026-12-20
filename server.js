@@ -146,15 +146,61 @@ app.use(cookieParser());
 // MONGODB CONNECTION
 // =========================
 
-mongoose
-  .connect(process.env.MONGO_URI)
-  .then(() => {
-    console.log("✅ MongoDB connected");
-  })
-  .catch((err) => {
-    console.log("❌ MongoDB connection error:", err);
-    process.exit(1);
+async function migrateRegistrationEmailIndexIfRequested() {
+  if (process.env.MIGRATE_REGISTRATION_EMAIL_INDEX !== "true") {
+    return;
+  }
+
+  const collection = mongoose.connection.db.collection("registrations");
+  const isSingleFieldEmailIndex = (index) =>
+    index.key &&
+    Object.keys(index.key).length === 1 &&
+    index.key.email === 1;
+
+  let indexes = await collection.indexes();
+  const uniqueEmailIndex = indexes.find(
+    (index) => isSingleFieldEmailIndex(index) && index.unique === true
+  );
+
+  if (uniqueEmailIndex) {
+    await collection.dropIndex(uniqueEmailIndex.name);
+    console.log("Removed unique registration email index:", uniqueEmailIndex.name);
+  } else {
+    console.log("No single-field unique registration email index found.");
+  }
+
+  indexes = await collection.indexes();
+  const hasNonUniqueEmailIndex = indexes.some(
+    (index) => isSingleFieldEmailIndex(index) && index.unique !== true
+  );
+
+  if (!hasNonUniqueEmailIndex) {
+    await collection.createIndex({ email: 1 }, { name: "email_1" });
+    console.log("Created non-unique registration email index.");
+  } else {
+    console.log("Non-unique registration email index already exists.");
+  }
+
+  console.log("Registration email index migration completed.");
+}
+
+async function startServer() {
+  await mongoose.connect(process.env.MONGO_URI);
+  console.log("✅ MongoDB connected");
+
+  // One-time database migration. Enable explicitly with
+  // MIGRATE_REGISTRATION_EMAIL_INDEX=true in the Render environment.
+  await migrateRegistrationEmailIndexIfRequested();
+
+  server.listen(PORT, () => {
+    console.log(`🚀 Server running on port ${PORT}`);
   });
+}
+
+startServer().catch((err) => {
+  console.error("❌ Database connection or startup migration failed:", err);
+  process.exit(1);
+});
 
 // SQLite initialization has been removed. Visitor counting now relies solely on MongoDB.
 
@@ -258,9 +304,7 @@ io.on("connection", (socket) => {
 // START SERVER
 // =========================
 
-server.listen(PORT, () => {
-  console.log(`🚀 Server running on port ${PORT}`);
-});
+// Server starts after MongoDB connection and any explicitly enabled migration.
 
 
 // =========================
