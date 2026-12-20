@@ -190,53 +190,61 @@ const fulfillPayment = async (registrationId, razorpay_order_id, razorpay_paymen
         return null; // Already processed or not found
     }
 
-    // --- Send Post-Payment Email to Admin ---
-    try {
-        await transporter.sendMail({
-            from: `"Helix Conferences" <${process.env.ADMIN_EMAIL}>`,
-            to: process.env.ADMIN_EMAIL,
-            subject: `🚀 Razorpay Payment Confirmed: ${registration.firstName} ${registration.lastName}`,
-            html: `
-                <h2>Razorpay Payment Confirmed! New Registration Completed!</h2>
-                <p><strong>Name:</strong> ${registration.firstName} ${registration.lastName}</p>
-                <p><strong>Email:</strong> ${registration.email}</p>
-                <p><strong>Registration ID:</strong> ${registration._id}</p>
-                <p><strong>Razorpay Payment ID:</strong> ${razorpay_payment_id}</p>
-            `,
-        });
-        console.log(`Post-payment confirmation email sent to admin for ${registration.email} via Razorpay.`);
-    } catch (emailError) {
-        console.error("❌ Error sending post-payment confirmation email to admin:", emailError);
+    // --- Optional Post-Payment Email to Admin ---
+    if (process.env.DISABLE_PAYMENT_EMAILS === "true") {
+        console.info("Payment email delivery disabled by configuration (admin notification skipped).");
+    } else {
+        try {
+            await transporter.sendMail({
+                from: `"Helix Conferences" <${process.env.ADMIN_EMAIL}>`,
+                to: process.env.ADMIN_EMAIL,
+                subject: `🚀 Razorpay Payment Confirmed: ${registration.firstName} ${registration.lastName}`,
+                html: `
+                    <h2>Razorpay Payment Confirmed! New Registration Completed!</h2>
+                    <p><strong>Name:</strong> ${registration.firstName} ${registration.lastName}</p>
+                    <p><strong>Email:</strong> ${registration.email}</p>
+                    <p><strong>Registration ID:</strong> ${registration._id}</p>
+                    <p><strong>Razorpay Payment ID:</strong> ${razorpay_payment_id}</p>
+                `,
+            });
+            console.log("Post-payment admin notification email sent.");
+        } catch (emailError) {
+            console.error("❌ Error sending post-payment admin notification:", emailError.message);
+        }
     }
 
-    // --- Generate PDF Receipt and Email to Participant ---
+    // --- Generate PDF Receipt; optionally email it to the participant ---
     try {
         const pdfBuffer = await generateReceipt(registration);
-        
-        await transporter.sendMail({
-            from: `"Helix Conferences" <${process.env.ADMIN_EMAIL}>`,
-            to: registration.email,
-            subject: `Payment Receipt - Helix Conferences`,
-            html: `
-                <h2>Thank you for your registration!</h2>
-                <p>Dear ${registration.firstName},</p>
-                <p>Your payment for <strong>${registration.plan}</strong> has been successfully processed.</p>
-                <p>Please find attached your payment receipt.</p>
-                <br>
-                <p>Best Regards,</p>
-                <p>Helix Conferences Team</p>
-            `,
-            attachments: [
-                {
-                    filename: `Receipt_${registration._id}.pdf`,
-                    content: pdfBuffer,
-                    contentType: 'application/pdf'
-                }
-            ]
-        });
-        console.log(`Receipt email sent to participant ${registration.email}.`);
+
+        if (process.env.DISABLE_PAYMENT_EMAILS === "true") {
+            console.info("Payment receipt PDF generated; email delivery disabled by configuration.");
+        } else {
+            await transporter.sendMail({
+                from: `"Helix Conferences" <${process.env.ADMIN_EMAIL}>`,
+                to: registration.email,
+                subject: `Payment Receipt - Helix Conferences`,
+                html: `
+                    <h2>Thank you for your registration!</h2>
+                    <p>Dear ${registration.firstName},</p>
+                    <p>Your payment for <strong>${registration.plan}</strong> has been successfully processed.</p>
+                    <p>Please find attached your payment receipt.</p>
+                    <br>
+                    <p>Best Regards,</p>
+                    <p>Helix Conferences Team</p>
+                `,
+                attachments: [
+                    {
+                        filename: `Receipt_${registration._id}.pdf`,
+                        content: pdfBuffer,
+                        contentType: 'application/pdf'
+                    }
+                ]
+            });
+            console.log("Payment receipt email sent to participant.");
+        }
     } catch (emailError) {
-        console.error("❌ Error sending receipt email to participant:", emailError);
+        console.error("❌ Error generating or sending participant receipt:", emailError.message);
     }
 
     // --- Emit WebSocket Broadcast for Real-time Updates ---
