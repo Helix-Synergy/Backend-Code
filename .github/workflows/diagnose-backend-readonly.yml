@@ -11,6 +11,57 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Preflight DNS and network connectivity (no secret values)
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import socket
+          import urllib.request
+          import urllib.error
+
+          def resolve(host, label):
+              try:
+                  results = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+                  addresses = sorted({item[4][0] for item in results})
+                  print(f"{label} DNS addresses: {', '.join(addresses) if addresses else 'none'}")
+                  return addresses
+              except Exception as exc:
+                  print(f"{label} DNS resolution failed: {type(exc).__name__}")
+                  return []
+
+          def tcp_check(host, port, label):
+              try:
+                  with socket.create_connection((host, port), timeout=6):
+                      print(f"{label} TCP/{port}: CONNECTED")
+              except Exception as exc:
+                  print(f"{label} TCP/{port}: FAILED ({type(exc).__name__})")
+
+          host = os.environ.get("EC2_HOST", "").strip()
+          print("=== DEPLOYMENT HOST PREFLIGHT ===")
+          if not host:
+              print("EC2_HOST secret is empty or unavailable")
+          else:
+              addresses = resolve(host, "EC2_HOST")
+              for address in addresses:
+                  tcp_check(address, 22, f"EC2_HOST {address}")
+
+          print("=== PRODUCTION API PREFLIGHT ===")
+          api_host = "api.helixconferences.com"
+          api_addresses = resolve(api_host, "API")
+          for address in api_addresses:
+              tcp_check(address, 443, f"API {address}")
+
+          try:
+              with urllib.request.urlopen("https://api.helixconferences.com/", timeout=8) as response:
+                  print(f"API HTTPS response: HTTP {response.status}")
+          except urllib.error.HTTPError as exc:
+              print(f"API HTTPS response: HTTP {exc.code}")
+          except Exception as exc:
+              print(f"API HTTPS request failed: {type(exc).__name__}")
+          PY
+
       - name: Inspect existing EC2 backend without modifying it
         uses: appleboy/ssh-action@v1.2.2
         with:
@@ -20,7 +71,6 @@ jobs:
           port: 22
           timeout: 30s
           command_timeout: 2m
-          script_stop: true
           script: |
             set -eu
 
