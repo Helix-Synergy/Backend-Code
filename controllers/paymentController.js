@@ -256,26 +256,36 @@ const verifyPayment = async (req, res) => {
             return res.status(400).json({ message: "Invalid payment signature" });
         }
 
-        const pendingRegistration = await Registration.findOne({
+        const registrationRecord = await Registration.findOne({
             _id: registrationId,
-            status: "pending_payment",
             "paymentDetails.razorpayOrderId": razorpay_order_id
         });
-        if (!pendingRegistration) {
+        if (!registrationRecord) {
             return res.status(400).json({ message: "Payment order does not match this registration." });
         }
 
         const verifiedPayment = await razorpay.payments.fetch(razorpay_payment_id);
         if (verifiedPayment.order_id !== razorpay_order_id ||
             verifiedPayment.status !== "captured" ||
-            verifiedPayment.amount !== pendingRegistration.paymentDetails.amountPaise ||
-            verifiedPayment.currency !== pendingRegistration.paymentDetails.currency) {
+            verifiedPayment.amount !== registrationRecord.paymentDetails.amountPaise ||
+            verifiedPayment.currency !== registrationRecord.paymentDetails.currency) {
             return res.status(400).json({ message: "Payment is not captured or does not match the registration amount." });
+        }
+
+        // Razorpay's webhook may complete the registration before the browser calls /verify.
+        // Treat that exact payment as a successful idempotent retry, not as a failed checkout.
+        if (registrationRecord.status === "paid") {
+            if (registrationRecord.paymentDetails.razorpayPaymentId === razorpay_payment_id) {
+                return res.status(200).json({ success: true, message: "Payment already processed." });
+            }
+            return res.status(409).json({ message: "This registration has already been completed with another payment." });
+        }
+        if (registrationRecord.status !== "pending_payment") {
+            return res.status(400).json({ message: "Registration is not awaiting payment." });
         }
 
         const registration = await fulfillPayment(registrationId, razorpay_order_id, razorpay_payment_id, razorpay_signature);
         if (!registration) {
-            console.error(`✅ Registration already processed for Order ID: ${razorpay_order_id} (likely by webhook)`);
             return res.status(200).json({ success: true, message: "Payment already processed." });
         }
 
@@ -321,19 +331,29 @@ const razorpayWebhook = async (req, res) => {
         }
 
         if (event.event === 'payment.captured' || event.event === 'order.paid') {
-            const paymentEntity = event.payload.payment.entity;
+            const paymentEntity = event?.payload?.payment?.entity;
+            if (!paymentEntity?.order_id || !paymentEntity?.id) {
+                return res.status(400).send("Webhook payment details are missing.");
+            }
             const razorpay_order_id = paymentEntity.order_id;
             const razorpay_payment_id = paymentEntity.id;
-            
+
             const registrationDoc = await Registration.findOne({ "paymentDetails.razorpayOrderId": razorpay_order_id });
-            
-            if (registrationDoc) {
-                if (registrationDoc.status === 'pending_payment') {
-                    console.log(`Webhook: fulfilling payment for order ${razorpay_order_id}`);
-                    await fulfillPayment(registrationDoc._id, razorpay_order_id, razorpay_payment_id, "webhook_signature_verified");
-                } else {
-                    console.log(`Webhook: order ${razorpay_order_id} already processed.`);
+
+            if (registrationDoc && registrationDoc.status === 'pending_payment') {
+                // Validate the provider-side payment against the exact order created for this registration.
+                const verifiedPayment = await razorpay.payments.fetch(razorpay_payment_id);
+                if (verifiedPayment.order_id !== razorpay_order_id ||
+                    verifiedPayment.status !== "captured" ||
+                    verifiedPayment.amount !== registrationDoc.paymentDetails.amountPaise ||
+                    verifiedPayment.currency !== registrationDoc.paymentDetails.currency) {
+                    return res.status(400).send("Payment does not match the registration order.");
                 }
+
+                await fulfillPayment(registrationDoc._id, razorpay_order_id, razorpay_payment_id, "webhook_signature_verified");
+            } else if (registrationDoc) {
+                // Duplicate delivery after successful processing is safe and idempotent.
+                console.log("Webhook received for an already processed registration.");
             }
         }
 
