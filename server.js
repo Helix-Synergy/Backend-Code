@@ -36,9 +36,6 @@ const server = http.createServer(app);
 // =========================
 
 const allowedOrigins = new Set([
-  "http://localhost:3000",
-  "http://localhost:5173",
-  "http://127.0.0.1:3000",
   "https://helix-admin-dashboard-1.onrender.com",
   "https://helix-scientific-conferences.vercel.app",
   "https://helixconferences.com",
@@ -46,6 +43,11 @@ const allowedOrigins = new Set([
   process.env.FRONTEND_URL,
   ...(process.env.ALLOWED_ORIGINS || "").split(",").map((origin) => origin.trim()),
 ].filter(Boolean));
+
+if (process.env.NODE_ENV !== "production") {
+  ["http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:3000"]
+    .forEach((origin) => allowedOrigins.add(origin));
+}
 
 
 // =========================
