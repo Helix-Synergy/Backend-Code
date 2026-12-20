@@ -40,6 +40,7 @@ jobs:
 
           host = os.environ.get("EC2_HOST", "").strip()
           print("=== DEPLOYMENT HOST PREFLIGHT ===")
+          addresses = []
           if not host:
               print("EC2_HOST secret is empty or unavailable")
           else:
@@ -50,6 +51,8 @@ jobs:
           print("=== PRODUCTION API PREFLIGHT ===")
           api_host = "api.helixconferences.com"
           api_addresses = resolve(api_host, "API")
+          overlap = sorted(set(addresses).intersection(api_addresses))
+          print("EC2_HOST resolves to the same IP as api.helixconferences.com: " + ("YES" if overlap else "NO"))
           for address in api_addresses:
               tcp_check(address, 443, f"API {address}")
 
