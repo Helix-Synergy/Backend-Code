@@ -112,13 +112,40 @@ const initiatePayment = async (req, res) => {
  * Returns the updated registration doc or null if already processed.
  */
 const fulfillPayment = async (registrationId, razorpay_order_id, razorpay_payment_id, razorpay_signature) => {
-    let paymentMethod = 'Unknown';
-    try {
-        const paymentDetails = await razorpay.payments.fetch(razorpay_payment_id);
-        paymentMethod = paymentDetails.method; // "upi", "card", "netbanking", etc.
-    } catch (err) {
-        console.error("❌ Failed to fetch payment method from Razorpay:", err);
+    // Confirm the payment belongs to this exact Razorpay order and is captured
+    // before changing a registration to paid.
+    const paymentDetails = await razorpay.payments.fetch(razorpay_payment_id);
+
+    if (paymentDetails.order_id !== razorpay_order_id) {
+        throw new Error("Razorpay payment does not belong to the supplied order.");
     }
+
+    if (paymentDetails.status !== "captured") {
+        throw new Error("Razorpay payment is not captured; registration remains pending.");
+    }
+
+    const pendingRegistration = await Registration.findOne({
+        _id: registrationId,
+        status: "pending_payment",
+        "paymentDetails.razorpayOrderId": razorpay_order_id
+    });
+
+    if (!pendingRegistration) {
+        return null;
+    }
+
+    const expectedAmount = Math.round(Number(pendingRegistration.paymentDetails?.amountTotal) * 100);
+    const expectedCurrency = pendingRegistration.paymentDetails?.currency;
+
+    if (!Number.isFinite(expectedAmount) || paymentDetails.amount !== expectedAmount) {
+        throw new Error("Razorpay payment amount does not match the registration amount.");
+    }
+
+    if (paymentDetails.currency !== expectedCurrency) {
+        throw new Error("Razorpay payment currency does not match the registration currency.");
+    }
+
+    const paymentMethod = paymentDetails.method || "Unknown";
 
     const currentYear = new Date().getFullYear();
     const currentMonth = (new Date().getMonth() + 1).toString().padStart(2, '0');
@@ -139,7 +166,11 @@ const fulfillPayment = async (registrationId, razorpay_order_id, razorpay_paymen
     const invoiceNumber = `${invoicePrefix}${nextSlno.toString().padStart(3, '0')}`;
 
     const registration = await Registration.findOneAndUpdate(
-        { _id: registrationId, status: 'pending_payment' },
+        {
+            _id: registrationId,
+            status: 'pending_payment',
+            "paymentDetails.razorpayOrderId": razorpay_order_id
+        },
         {
             $set: {
                 status: "paid",
@@ -230,27 +261,70 @@ const fulfillPayment = async (registrationId, razorpay_order_id, razorpay_paymen
  */
 const verifyPayment = async (req, res) => {
     try {
-        const { razorpay_payment_id, razorpay_order_id, razorpay_signature, registrationId } = req.body;
+        const { razorpay_payment_id, razorpay_order_id, razorpay_signature, registrationId } = req.body || {};
 
-        const generatedSignature = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
-            .update(razorpay_order_id + "|" + razorpay_payment_id)
-            .digest('hex');
+        if (
+            typeof razorpay_payment_id !== "string" ||
+            typeof razorpay_order_id !== "string" ||
+            typeof razorpay_signature !== "string" ||
+            typeof registrationId !== "string" ||
+            !/^[a-f0-9]{64}$/i.test(razorpay_signature)
+        ) {
+            return res.status(400).json({ message: "Invalid payment verification details." });
+        }
 
-        if (generatedSignature !== razorpay_signature) {
-            console.error("❌ Invalid Razorpay signature");
+        const expectedSignature = crypto.createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
+            .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+            .digest();
+
+        const receivedSignature = Buffer.from(razorpay_signature, "hex");
+        if (
+            receivedSignature.length !== expectedSignature.length ||
+            !crypto.timingSafeEqual(expectedSignature, receivedSignature)
+        ) {
+            console.error("❌ Invalid Razorpay payment signature");
             return res.status(400).json({ message: "Invalid payment signature" });
         }
 
-        const registration = await fulfillPayment(registrationId, razorpay_order_id, razorpay_payment_id, razorpay_signature);
-        if (!registration) {
-            console.error(`✅ Registration already processed for Order ID: ${razorpay_order_id} (likely by webhook)`);
+        // A valid payment signature must also belong to the registration
+        // and order created for this checkout session.
+        const matchingRegistration = await Registration.findOne({
+            _id: registrationId,
+            "paymentDetails.razorpayOrderId": razorpay_order_id
+        });
+
+        if (!matchingRegistration) {
+            return res.status(400).json({ message: "Payment order does not match this registration." });
+        }
+
+        if (matchingRegistration.status === "paid") {
             return res.status(200).json({ success: true, message: "Payment already processed." });
         }
 
-        res.status(200).json({ success: true, message: "Payment verified successfully" });
+        const registration = await fulfillPayment(
+            registrationId,
+            razorpay_order_id,
+            razorpay_payment_id,
+            razorpay_signature
+        );
+
+        if (!registration) {
+            // A webhook may have completed the registration between the lookup and update.
+            const latestRegistration = await Registration.findById(registrationId);
+            if (
+                latestRegistration?.status === "paid" &&
+                latestRegistration.paymentDetails?.razorpayOrderId === razorpay_order_id
+            ) {
+                return res.status(200).json({ success: true, message: "Payment already processed." });
+            }
+
+            return res.status(409).json({ message: "Registration is not awaiting this payment." });
+        }
+
+        return res.status(200).json({ success: true, message: "Payment verified successfully" });
     } catch (error) {
-        console.error("❌ Error verifying payment:", error);
-        res.status(500).json({ message: "Payment verification failed", error: error.message });
+        console.error("❌ Error verifying payment:", error.message);
+        return res.status(500).json({ message: "Payment verification failed", error: error.message });
     }
 };
 
@@ -267,49 +341,84 @@ const razorpayWebhook = async (req, res) => {
             return res.status(500).send("Webhook secret not configured.");
         }
 
-        const signature = req.headers['x-razorpay-signature'];
-        
-        // Since express.json() is configured globally before this route, req.body is already an object.
-        const bodyStr = JSON.stringify(req.body);
+        const rawBody = req.body;
+        const signature = req.get("x-razorpay-signature");
 
-        const expectedSignature = crypto.createHmac('sha256', webhookSecret)
-            .update(bodyStr)
-            .digest('hex');
-
-        // Prevent timing attacks using crypto.timingSafeEqual
-        const isSignatureValid = crypto.timingSafeEqual(
-            Buffer.from(expectedSignature),
-            Buffer.from(signature)
-        );
-
-        if (!isSignatureValid) {
-            console.error("❌ Invalid Razorpay webhook signature");
-            return res.status(400).send("Invalid signature");
+        if (!Buffer.isBuffer(rawBody)) {
+            console.error("❌ Razorpay webhook raw body was not preserved.");
+            return res.status(400).send("Raw webhook body required.");
         }
 
-        const event = req.body;
+        if (typeof signature !== "string" || !/^[a-f0-9]{64}$/i.test(signature)) {
+            console.error("❌ Missing or malformed Razorpay webhook signature.");
+            return res.status(400).send("Invalid signature.");
+        }
 
-        if (event.event === 'payment.captured' || event.event === 'order.paid') {
-            const paymentEntity = event.payload.payment.entity;
-            const razorpay_order_id = paymentEntity.order_id;
-            const razorpay_payment_id = paymentEntity.id;
-            
-            const registrationDoc = await Registration.findOne({ "paymentDetails.razorpayOrderId": razorpay_order_id });
-            
-            if (registrationDoc) {
-                if (registrationDoc.status === 'pending_payment') {
-                    console.log(`Webhook: fulfilling payment for order ${razorpay_order_id}`);
-                    await fulfillPayment(registrationDoc._id, razorpay_order_id, razorpay_payment_id, "webhook_signature_verified");
-                } else {
-                    console.log(`Webhook: order ${razorpay_order_id} already processed.`);
-                }
+        // Razorpay signs the exact raw HTTP body bytes. Do not JSON.parse
+        // or JSON.stringify before validating the signature.
+        const expectedSignature = crypto.createHmac("sha256", webhookSecret)
+            .update(rawBody)
+            .digest();
+
+        const receivedSignature = Buffer.from(signature, "hex");
+        if (
+            receivedSignature.length !== expectedSignature.length ||
+            !crypto.timingSafeEqual(expectedSignature, receivedSignature)
+        ) {
+            console.error("❌ Invalid Razorpay webhook signature.");
+            return res.status(400).send("Invalid signature.");
+        }
+
+        let event;
+        try {
+            event = JSON.parse(rawBody.toString("utf8"));
+        } catch {
+            return res.status(400).send("Invalid webhook JSON.");
+        }
+
+        const eventId = req.get("x-razorpay-event-id") || "unknown";
+        if (event.event === "payment.captured" || event.event === "order.paid") {
+            const paymentEntity = event.payload?.payment?.entity;
+
+            if (
+                !paymentEntity ||
+                typeof paymentEntity.id !== "string" ||
+                typeof paymentEntity.order_id !== "string" ||
+                paymentEntity.status !== "captured"
+            ) {
+                console.error("❌ Captured-payment webhook payload is incomplete.", { eventId, event: event.event });
+                return res.status(400).send("Invalid captured-payment payload.");
+            }
+
+            const registrationDoc = await Registration.findOne({
+                "paymentDetails.razorpayOrderId": paymentEntity.order_id
+            });
+
+            if (!registrationDoc) {
+                // The same Razorpay account may serve other integrations.
+                console.warn("Webhook acknowledged; no Helix registration matches order.", { eventId });
+                return res.status(200).send("Webhook received.");
+            }
+
+            if (registrationDoc.status === "pending_payment") {
+                console.log("Webhook: processing captured payment.", { eventId, event: event.event });
+                await fulfillPayment(
+                    registrationDoc._id,
+                    paymentEntity.order_id,
+                    paymentEntity.id,
+                    "webhook_signature_verified"
+                );
+            } else {
+                console.log("Webhook: registration already processed.", { eventId, status: registrationDoc.status });
             }
         }
 
-        res.status(200).send("Webhook received");
+        // The fulfillment update is conditional on pending_payment, so repeated
+        // deliveries cannot fulfill the same registration more than once.
+        return res.status(200).send("Webhook received.");
     } catch (error) {
-        console.error("❌ Error processing webhook:", error);
-        res.status(500).send("Webhook processing failed");
+        console.error("❌ Error processing Razorpay webhook:", error.message);
+        return res.status(500).send("Webhook processing failed.");
     }
 };
 
