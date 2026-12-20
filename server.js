@@ -128,6 +128,13 @@ app.options("*", cors(corsOptions));
 // BODY PARSERS
 // =========================
 
+// Razorpay webhook signature validation requires the exact raw request bytes.
+// This route-specific parser must run before the global JSON parser.
+app.use(
+  "/api/payment/webhook",
+  express.raw({ type: "application/json", limit: "1mb" })
+);
+
 // Stripe webhook
 app.use(
   "/api/payment/stripe-webhook",
