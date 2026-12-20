@@ -26,7 +26,15 @@ const razorpay = new Razorpay({
  * Creates a Razorpay order and returns its details to the frontend.
  */
 const initiatePayment = async (req, res) => {
-    console.log("Backend: Received request body for initiatePayment:", req.body);
+    // Log only non-sensitive metadata. Never write participant PII to service logs.
+    const requestBody = req.body || {};
+    const safeOrderDetails = Array.isArray(requestBody.orderDetails) ? requestBody.orderDetails : [];
+    console.info("Backend: initiatePayment request received", {
+        orderItemCount: safeOrderDetails.length,
+        hasParticipantInfo: Boolean(requestBody.participantInfo),
+        hasTotalAmount: Number.isFinite(Number(requestBody.totalAmount)),
+        origin: req.get("origin") || "unknown"
+    });
 
     try {
         const sourceData = req.sourceTokenPayload || {};
