@@ -1,0 +1,95 @@
+name: Diagnose Helix Backend (Read Only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect existing EC2 backend without modifying it
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: 22
+          timeout: 30s
+          command_timeout: 2m
+          script_stop: true
+          script: |
+            set -eu
+
+            echo "=== HOST SUMMARY ==="
+            hostname
+            id
+            date -u
+            uptime
+
+            echo "=== EC2 INSTANCE METADATA (if available) ==="
+            if command -v curl >/dev/null 2>&1; then
+              TOKEN="$(curl -fsS --max-time 3 -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 60" 2>/dev/null || true)"
+              if [ -n "$TOKEN" ]; then
+                for FIELD in instance-id placement/region public-ipv4 local-ipv4; do
+                  VALUE="$(curl -fsS --max-time 3 -H "X-aws-ec2-metadata-token: $TOKEN" "http://169.254.169.254/latest/meta-data/$FIELD" 2>/dev/null || true)"
+                  printf '%s: %s\n' "$FIELD" "${VALUE:-unavailable}"
+                done
+              else
+                echo "EC2 metadata unavailable"
+              fi
+            fi
+
+            echo "=== BACKEND REPOSITORY ==="
+            if [ -d /home/ubuntu/Backend-Code/.git ]; then
+              git -C /home/ubuntu/Backend-Code rev-parse --abbrev-ref HEAD
+              git -C /home/ubuntu/Backend-Code rev-parse --short HEAD
+              echo "Backend deployment directory exists"
+            else
+              echo "Expected backend directory not found"
+            fi
+
+            echo "=== PM2 PROCESS SUMMARY (no environment variables) ==="
+            if command -v pm2 >/dev/null 2>&1; then
+              pm2 jlist 2>/dev/null | node -e '
+                let raw = "";
+                process.stdin.on("data", chunk => raw += chunk);
+                process.stdin.on("end", () => {
+                  try {
+                    const apps = JSON.parse(raw);
+                    for (const app of apps) {
+                      const e = app.pm2_env || {};
+                      console.log(JSON.stringify({
+                        name: app.name,
+                        pid: app.pid,
+                        status: e.status,
+                        cwd: e.pm_cwd,
+                        script: e.pm_exec_path
+                      }));
+                    }
+                    if (!apps.length) console.log("No PM2-managed processes found");
+                  } catch (_) {
+                    console.log("Could not parse PM2 process summary");
+                  }
+                });
+              '
+            else
+              echo "PM2 is not installed or not on PATH"
+            fi
+
+            echo "=== LOCAL BACKEND HTTP CHECK ==="
+            if command -v curl >/dev/null 2>&1; then
+              curl -sS --max-time 8 -o /dev/null -w 'localhost:5000 HTTP %{http_code}\n' http://127.0.0.1:5000/ || true
+            fi
+
+            echo "=== LISTENING WEB/BACKEND PORTS ==="
+            if command -v ss >/dev/null 2>&1; then
+              ss -ltn 2>/dev/null | grep -E ':(22|80|443|5000|3000)([[:space:]]|$)' || true
+            else
+              echo "ss command unavailable"
+            fi
+
+            echo "=== END OF READ-ONLY DIAGNOSTIC ==="
