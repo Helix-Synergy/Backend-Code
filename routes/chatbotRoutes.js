@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const chatbotController = require('../controllers/chatbotController');
 const rateLimit = require('express-rate-limit');
+const requireAdmin = require('../middlewares/requireAdmin');
 
 // Set up rate limiting: maximum of 5 requests per minute per IP
 const chatbotLimiter = rateLimit({
@@ -16,6 +17,6 @@ router.post('/', chatbotLimiter, chatbotController.handleChat);
 router.post('/user', chatbotController.saveUser); // Kept for backwards compatibility
 router.post('/send-otp', chatbotController.sendOtp);
 router.post('/verify-otp', chatbotController.verifyOtpAndSaveUser);
-router.get('/users', chatbotController.getUsers);
+router.get('/users', requireAdmin, chatbotController.getUsers);
 
 module.exports = router;
