@@ -20,6 +20,7 @@ const emailRoutes1 = require("./routes/helixconferenceEmailrouter");
 const router2 = require("./routes/helixsyngeryrouter");
 const chatbotRoutes = require("./routes/chatbotRoutes");
 const paymentRoutes = require("./routes/paymentRoutes");
+const adminRoutes = require("./routes/adminRoutes");
 const registrationRoutes = require("./routes/registrationRoutes");
 
 const app = express();
@@ -215,6 +216,9 @@ startServer().catch((err) => {
 // =========================
 // ROUTES
 // =========================
+
+// Admin authentication routes
+app.use("/api/admin", adminRoutes);
 
 // Payment Routes
 app.use("/api/payment", paymentRoutes);

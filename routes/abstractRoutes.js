@@ -126,6 +126,7 @@ const express = require("express");
 const router = express.Router();
 const multer = require("multer");
 const Abstract = require("../models/abstractmodel");
+const requireAdmin = require("../middlewares/requireAdmin");
 
 // // Multer memory storage (same as your setup)
 // const upload = multer({ storage: multer.memoryStorage() });
@@ -189,7 +190,7 @@ router.post("/abstract-submission", upload.single("abstract"), async (req, res) 
 /**
  * GET: All Abstracts (Admin Dashboard)
  */
-router.get("/abstracts", async (req, res) => {
+router.get("/abstracts", requireAdmin, async (req, res) => {
   try {
     const abstracts = await Abstract.find().select("-abstractFile.data").sort({ createdAt: -1 });
     res.status(200).json(abstracts);
@@ -202,7 +203,7 @@ router.get("/abstracts", async (req, res) => {
 /**
  * GET: Abstracts by Website Domain
  */
-router.get("/abstracts/domain/:domain", async (req, res) => {
+router.get("/abstracts/domain/:domain", requireAdmin, async (req, res) => {
   try {
     const domain = req.params.domain;
 
@@ -222,7 +223,7 @@ router.get("/abstracts/domain/:domain", async (req, res) => {
 /**
  * GET: Download PDF
  */
-router.get("/abstracts/file/:id", async (req, res) => {
+router.get("/abstracts/file/:id", requireAdmin, async (req, res) => {
   try {
     const record = await Abstract.findById(req.params.id);
 
