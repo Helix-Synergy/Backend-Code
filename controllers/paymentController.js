@@ -126,7 +126,7 @@ const initiatePayment = async (req, res) => {
             affiliation: participantInfo.affiliation,
             plan: validatedOrderDetails.map(item => item.name).join(' + '),
             orderDetails: validatedOrderDetails,
-            type: "hybrid", // Defaulting as placeholder, adapt if provided in body
+            type: sourceData.sourceId === "DIRECT_REGISTRATION_SOURCE_ID" ? "conference" : "hybrid",
             category: "academic", // Defaulting as placeholder
             sourceSite: sourceSiteId,
             conferenceName: conferenceName,
