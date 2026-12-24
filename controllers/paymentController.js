@@ -3,6 +3,7 @@ const Registration = require("../models/Registration");
 const pricing = require('../models/Pricing');
 const Razorpay = require('razorpay');
 const crypto = require('crypto');
+const { verifyRazorpaySignature } = require('../utils/paymentValidation');
 const { generateReceipt } = require('../utils/pdfGenerator');
 
 // --- Initialize Nodemailer Transporter ONCE ---
@@ -334,15 +335,12 @@ const verifyPayment = async (req, res) => {
             return res.status(400).json({ message: "Invalid payment verification details." });
         }
 
-        const expectedSignature = crypto.createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
-            .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-            .digest();
-
-        const receivedSignature = Buffer.from(razorpay_signature, "hex");
-        if (
-            receivedSignature.length !== expectedSignature.length ||
-            !crypto.timingSafeEqual(expectedSignature, receivedSignature)
-        ) {
+        if (!verifyRazorpaySignature(
+            razorpay_order_id,
+            razorpay_payment_id,
+            razorpay_signature,
+            process.env.RAZORPAY_KEY_SECRET
+        )) {
             console.error("❌ Invalid Razorpay payment signature");
             return res.status(400).json({ message: "Invalid payment signature" });
         }
