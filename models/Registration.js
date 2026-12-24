@@ -21,7 +21,7 @@ const registrationSchema = new mongoose.Schema({
     // Conference specific details for pricing and type
     plan: { type: String, required: true }, // e.g., "e-Poster", "Oral Presentation"
     orderDetails: { type: Array, default: [] }, // Array of objects with name, price, quantity
-    type: { type: String, enum: ['hybrid', 'webinar'], required: true }, // e.g., "hybrid", "webinar"
+    type: { type: String, enum: ['conference', 'hybrid', 'webinar'], required: true }, // e.g., "hybrid", "webinar"
     category: { type: String, enum: ['academic', 'business'], required: true }, // e.g., "academic", "business"
     
     sourceSite: { type: String, required: true }, // The ID obtained from the verified sourceToken
