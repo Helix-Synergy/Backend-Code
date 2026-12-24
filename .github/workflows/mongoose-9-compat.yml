@@ -1,0 +1,59 @@
+name: Mongoose 9 Compatibility Check
+
+on:
+  push:
+    branches:
+      - experiment/mongoose-9-compat
+    paths:
+      - ".github/workflows/mongoose-9-compat.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mongoose-compat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: experiment/mongoose-9-compat
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.20.2
+          cache: npm
+      - name: Upgrade Mongoose in isolated experiment
+        run: npm install mongoose@^9 --save
+      - name: Report runtime and MongoDB driver requirements
+        run: |
+          node -e "const m=require('mongoose'); console.log('Node:',process.version); console.log('Mongoose:',m.version); console.log('MongoDB driver:',require('mongodb/package.json').version); console.log('Mongoose package engines:',require('mongoose/package.json').engines)"
+      - name: Run backend regression tests
+        env:
+          JWT_SECRET: ci-only-test-secret-not-for-production
+        run: npm test
+      - name: Run production dependency audit
+        run: npm audit --omit=dev --json > audit.json || true
+      - name: Summarize audit findings
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const audit = JSON.parse(fs.readFileSync('audit.json', 'utf8'));
+          console.log('Production vulnerability counts:', JSON.stringify(audit.metadata?.vulnerabilities || {}, null, 2));
+          for (const [name, item] of Object.entries(audit.vulnerabilities || {})) {
+            console.log(name + ': ' + item.severity + ' | direct=' + item.isDirect + ' | range=' + item.range);
+            for (const via of item.via || []) {
+              if (typeof via === 'object') console.log('  advisory:', via.title, '| range:', via.range, '| fixAvailable:', JSON.stringify(item.fixAvailable));
+            }
+          }
+          NODE
+      - name: Commit isolated dependency update
+        run: |
+          if ! git diff --quiet -- package.json package-lock.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package.json package-lock.json
+            git commit -m "test: isolate Mongoose 9 compatibility"
+            git push origin experiment/mongoose-9-compat
+          else
+            echo "No dependency changes detected."
+          fi
