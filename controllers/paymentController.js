@@ -21,6 +21,24 @@ const razorpay = new Razorpay({
     key_secret: process.env.RAZORPAY_KEY_SECRET,
 });
 
+// Prices used by the public Helix Conferences Buy-a-Ticket page.
+// This server-side catalogue is intentionally scoped to the direct-registration
+// flow so other conference/vertical integrations retain their existing pricing.
+const DIRECT_REGISTRATION_PRICES = Object.freeze({
+    "e- poster": 199,
+    "Poster Presentation": 399,
+    "Video Presentation": 499,
+    "Oral Presentation": 899,
+    "Delegate": 349,
+    "Suit - A": 1199,
+    "Suit - B": 1399,
+    "Accompanying Person": 349,
+    "Extra N- Stay": 249,
+    "Article Publication": 1299,
+    "Exhibitor": 3999,
+    "Virtual Presentation": 449,
+});
+
 /**
  * initiatePayment:
  * Creates a Razorpay order and returns its details to the frontend.
@@ -46,10 +64,53 @@ const initiatePayment = async (req, res) => {
 
         // Determine sourceSite from payload or use a default if bypass/direct
         const sourceSiteId = sourceData.sourceId || conferenceId || 'unknown_source';
+        let validatedOrderDetails = orderDetails;
+        let payableTotal = Number(totalAmount);
 
-        // Calculate total amount in smallest currency unit (paise for INR, cents for USD)
-        // Note: You can switch to INR if required by Razorpay account config
-        const amount = Math.round(totalAmount * 100); 
+        // The direct ticket page is public. Never trust its browser-supplied prices
+        // or total: validate every line against this server-owned catalogue.
+        if (sourceData.sourceId === "DIRECT_REGISTRATION_SOURCE_ID") {
+            if (!participantInfo || typeof participantInfo.fullName !== "string" ||
+                !participantInfo.fullName.trim() || typeof participantInfo.email !== "string" ||
+                !participantInfo.email.trim()) {
+                return res.status(400).json({ message: "Valid participant name and email are required." });
+            }
+
+            let calculatedTotal = 0;
+            validatedOrderDetails = [];
+            for (const item of orderDetails) {
+                const name = typeof item?.name === "string" ? item.name.trim() : "";
+                const expectedPrice = DIRECT_REGISTRATION_PRICES[name];
+                const quantity = Number(item?.quantity);
+                const submittedPrice = Number(item?.price);
+
+                if (expectedPrice === undefined || !Number.isSafeInteger(quantity) || quantity < 1 ||
+                    !Number.isFinite(submittedPrice) || Math.round(submittedPrice * 100) !== expectedPrice * 100) {
+                    return res.status(400).json({ message: "Invalid ticket selection or price. Please refresh the page and try again." });
+                }
+
+                calculatedTotal += expectedPrice * quantity;
+                validatedOrderDetails.push({
+                    name,
+                    description: typeof item.description === "string" ? item.description.slice(0, 300) : "",
+                    price: expectedPrice,
+                    quantity
+                });
+            }
+
+            if (!Number.isSafeInteger(calculatedTotal) || calculatedTotal <= 0 ||
+                !Number.isFinite(payableTotal) || Math.round(payableTotal * 100) !== calculatedTotal * 100) {
+                return res.status(400).json({ message: "Ticket total does not match the current price list. Please refresh the page and try again." });
+            }
+            payableTotal = calculatedTotal;
+        }
+
+        if (!Number.isFinite(payableTotal) || payableTotal <= 0) {
+            return res.status(400).json({ message: "Invalid payment amount." });
+        }
+
+        // Calculate total amount in smallest currency unit (cents for USD).
+        const amount = Math.round(payableTotal * 100);
         const currency = "USD"; // USD transactions do not support UPI/QR in Razorpay
 
         // Create initial registration record
@@ -63,8 +124,8 @@ const initiatePayment = async (req, res) => {
             country: participantInfo.country,
             university: participantInfo.university,
             affiliation: participantInfo.affiliation,
-            plan: orderDetails.map(item => item.name).join(' + '),
-            orderDetails: orderDetails,
+            plan: validatedOrderDetails.map(item => item.name).join(' + '),
+            orderDetails: validatedOrderDetails,
             type: "hybrid", // Defaulting as placeholder, adapt if provided in body
             category: "academic", // Defaulting as placeholder
             sourceSite: sourceSiteId,
@@ -88,7 +149,7 @@ const initiatePayment = async (req, res) => {
         // Save razorpay order ID and amount to registration for receipt generation later
         newRegistration.paymentDetails = { 
             razorpayOrderId: order.id,
-            amountTotal: totalAmount, // Save totalAmount for receipt
+            amountTotal: payableTotal, // Save the server-validated amount for receipt
             currency: currency
         };
         await newRegistration.save();
