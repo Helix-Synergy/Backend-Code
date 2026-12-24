@@ -1,0 +1,68 @@
+name: Nodemailer 11 Compatibility Check
+
+on:
+  push:
+    branches:
+      - experiment/nodemailer-11-compat
+    paths:
+      - ".github/workflows/nodemailer-11-compat.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  nodemailer-compat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: experiment/nodemailer-11-compat
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Upgrade Nodemailer in isolated experiment
+        run: npm install nodemailer@^11 --save
+      - name: Run backend regression tests
+        env:
+          JWT_SECRET: ci-only-test-secret-not-for-production
+        run: npm test
+      - name: Check SMTP transport API without sending email
+        run: |
+          node - <<'NODE'
+          const nodemailer = require('nodemailer');
+          const transport = nodemailer.createTransport({
+            host: 'smtp.example.invalid',
+            port: 465,
+            secure: true,
+            auth: { user: 'ci-placeholder', pass: 'ci-placeholder' }
+          });
+          if (!transport || typeof transport.sendMail !== 'function') {
+            throw new Error('Nodemailer SMTP transport API is incompatible');
+          }
+          console.log('SMTP transport and sendMail API initialized; no email was sent.');
+          transport.close();
+          NODE
+      - name: Record remaining production audit findings
+        run: |
+          npm audit --omit=dev --json > audit.json || true
+          node - <<'NODE'
+          const fs = require('fs');
+          const audit = JSON.parse(fs.readFileSync('audit.json', 'utf8'));
+          console.log(JSON.stringify(audit.metadata?.vulnerabilities || {}, null, 2));
+          for (const [name, item] of Object.entries(audit.vulnerabilities || {})) {
+            if (name === 'nodemailer') console.log('Nodemailer advisory:', JSON.stringify(item, null, 2));
+          }
+          NODE
+      - name: Commit isolated dependency update
+        run: |
+          if ! git diff --quiet -- package.json package-lock.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package.json package-lock.json
+            git commit -m "test: isolate Nodemailer 11 compatibility"
+            git push origin experiment/nodemailer-11-compat
+          else
+            echo "No dependency changes detected."
+          fi

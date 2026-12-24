@@ -11,12 +11,12 @@ function getSubdomainFromRequest(req) {
     // Prefer origin or referer for cross-origin API requests from the frontend
     let urlString = req.headers.origin || req.headers.referer || req.headers.host;
     if (!urlString) return 'unknown';
-    
+
     // Clean up the URL: remove http://, https://, paths, and ports
     let domain = urlString.replace(/^https?:\/\//, '').split('/')[0].split(':')[0];
-    
+
     const parts = domain.split('.');
-    
+
     if (parts.length >= 3 && parts[parts.length - 2] === 'helixconferences' && parts[parts.length - 1] === 'com') {
         return parts[0];
     } else if (parts.length === 2 && parts[0] === 'helixconferences' && parts[1] === 'com') {
@@ -33,7 +33,8 @@ function getSubdomainFromRequest(req) {
 router.use(async (req, res, next) => {
     req.subdomain = getSubdomainFromRequest(req);
 
-    let uniqueVisitorId = req.cookies.uniqueVisitorId;
+    const cookies = req.cookies || {};
+    let uniqueVisitorId = cookies.uniqueVisitorId;
     if (!uniqueVisitorId) {
         uniqueVisitorId = uuidv4();
         res.cookie('uniqueVisitorId', uniqueVisitorId, {
@@ -52,7 +53,7 @@ router.use(async (req, res, next) => {
 router.post("/record-visit", async (req, res) => {
     try {
         const subdomain = req.subdomain;
-        const isNewVisitor = !req.cookies.uniqueVisitorId;
+        const isNewVisitor = !(req.cookies || {}).uniqueVisitorId;
 
         const update = { $inc: { total_visits: 1 } };
         if (isNewVisitor) {
@@ -77,8 +78,6 @@ router.post("/record-visit", async (req, res) => {
         console.error('[POST /api/record-visit Error]:', error);
         res.status(500).json({
             message: 'Internal server error while recording visit',
-            totalVisits: 1000,
-            uniqueVisits: 600,
         });
     }
 });
@@ -92,14 +91,10 @@ router.get("/get-visits", async (req, res) => {
         const subdomain = req.subdomain;
         const counts = await VisitorCount.findOne({ subdomain });
 
-        if (counts) {
-            res.status(200).json({
-                totalVisits: counts.total_visits,
-                uniqueVisits: counts.unique_visits,
-            });
-        } else {
-            res.status(200).json({ totalVisits: 1000, uniqueVisits: 600 });
-        }
+        res.status(200).json({
+            totalVisits: counts?.total_visits ?? 0,
+            uniqueVisits: counts?.unique_visits ?? 0,
+        });
     } catch (error) {
         console.error('[GET /api/get-visits Error]:', error);
         res.status(500).json({ message: 'Internal server error while fetching visits' });
