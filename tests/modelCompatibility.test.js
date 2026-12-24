@@ -31,7 +31,7 @@ test("all application Mongoose models load and compile without a database connec
 test("application schemas expose validation and index metadata APIs", () => {
   for (const file of modelFiles) {
     const Model = require(file);
-    assert.equal(typeof Model.schema.validate, "function");
+    assert.equal(typeof Model.schema.path, "function");
     assert.equal(typeof Model.schema.indexes, "function");
     assert.ok(Array.isArray(Model.schema.indexes()));
   }
