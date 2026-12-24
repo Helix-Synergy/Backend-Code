@@ -1,0 +1,62 @@
+name: Combined Dependency Compatibility Check
+
+on:
+  push:
+    branches:
+      - experiment/combined-dependency-compat
+    paths:
+      - ".github/workflows/combined-dependency-compat.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  combined-compat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: experiment/combined-dependency-compat
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.20.2
+          cache: npm
+      - name: Upgrade Mongoose in combined isolated experiment
+        run: npm install mongoose@^9 --save
+      - name: Verify runtime and dependency versions
+        run: |
+          node - <<'NODE'
+          const mongoose = require('mongoose');
+          const nodemailer = require('nodemailer');
+          console.log({ node: process.version, mongoose: mongoose.version, mongodb: require('mongodb/package.json').version, nodemailer: require('nodemailer/package.json').version, mongooseEngines: require('mongoose/package.json').engines });
+          const transport = nodemailer.createTransport({ host: 'smtp.example.invalid', port: 465, secure: true, auth: { user: 'ci-placeholder', pass: 'ci-placeholder' } });
+          if (typeof transport.sendMail !== 'function') throw new Error('SMTP API check failed');
+          transport.close();
+          console.log('SMTP transport API initialized; no email sent.');
+          NODE
+      - name: Run backend regression tests
+        env:
+          JWT_SECRET: ci-only-test-secret-not-for-production
+        run: npm test
+      - name: Run production dependency audit
+        run: npm audit --omit=dev --json > audit.json || true
+      - name: Summarize production audit
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const audit = JSON.parse(fs.readFileSync('audit.json', 'utf8'));
+          console.log('Production vulnerability counts:', JSON.stringify(audit.metadata?.vulnerabilities || {}, null, 2));
+          for (const [name, item] of Object.entries(audit.vulnerabilities || {})) console.log(name + ': ' + item.severity + ' | range=' + item.range);
+          NODE
+      - name: Commit combined dependency experiment
+        run: |
+          if ! git diff --quiet -- package.json package-lock.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package.json package-lock.json
+            git commit -m "test: combine Mongoose 9 and Nodemailer 11"
+            git push origin experiment/combined-dependency-compat
+          else
+            echo "No dependency changes detected."
+          fi
