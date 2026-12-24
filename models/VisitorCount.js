@@ -9,11 +9,11 @@ const visitorCountSchema = new mongoose.Schema({
   },
   total_visits: {
     type: Number,
-    default: 1000,
+    default: 0,
   },
   unique_visits: {
     type: Number,
-    default: 600,
+    default: 0,
   },
 }, { timestamps: true });
 
