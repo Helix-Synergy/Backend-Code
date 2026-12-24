@@ -6,6 +6,8 @@ on:
       - experiment/combined-dependency-compat
     paths:
       - ".github/workflows/combined-dependency-compat.yml"
+      - "tests/**"
+      - "models/**"
   workflow_dispatch:
 
 permissions:
@@ -20,7 +22,7 @@ jobs:
           ref: experiment/combined-dependency-compat
       - uses: actions/setup-node@v4
         with:
-          node-version: 20.20.2
+          node-version: 22.14.0
           cache: npm
       - name: Upgrade Mongoose in combined isolated experiment
         run: npm install mongoose@^9 --save
