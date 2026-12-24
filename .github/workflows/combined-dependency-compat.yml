@@ -26,6 +26,8 @@ jobs:
           cache: npm
       - name: Upgrade Mongoose in combined isolated experiment
         run: npm install mongoose@^9 --save
+      - name: Verify clean lockfile installation
+        run: npm ci
       - name: Verify runtime and dependency versions
         run: |
           node - <<'NODE'
