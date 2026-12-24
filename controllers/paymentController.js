@@ -4,6 +4,7 @@ const pricing = require('../models/Pricing');
 const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const { verifyRazorpaySignature } = require('../utils/paymentValidation');
+const { hasRequiredParticipantInfo } = require('../utils/participantValidation');
 const { generateReceipt } = require('../utils/pdfGenerator');
 
 // --- Initialize Nodemailer Transporter ONCE ---
@@ -108,6 +109,12 @@ const initiatePayment = async (req, res) => {
 
         if (!Number.isFinite(payableTotal) || payableTotal <= 0) {
             return res.status(400).json({ message: "Invalid payment amount." });
+        }
+
+        // All registration integrations require a participant name and email.
+        // Validate before dereferencing participantInfo or writing a pending record.
+        if (!hasRequiredParticipantInfo(participantInfo)) {
+            return res.status(400).json({ message: "Valid participant name and email are required." });
         }
 
         // Calculate total amount in smallest currency unit (cents for USD).
