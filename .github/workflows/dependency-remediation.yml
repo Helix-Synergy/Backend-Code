@@ -1,0 +1,55 @@
+name: Safe Dependency Remediation
+
+on:
+  push:
+    branches:
+      - remediation/helix-audit-2026-12-24
+    paths:
+      - '.github/workflows/dependency-remediation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dependency-remediation
+  cancel-in-progress: false
+
+jobs:
+  update-compatible:
+    if: github.ref == 'refs/heads/remediation/helix-audit-2026-12-24'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: remediation/helix-audit-2026-12-24
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Apply non-breaking dependency security updates
+        run: npm audit fix
+
+      - name: Run regression tests
+        env:
+          JWT_SECRET: ci-only-test-secret-not-for-production
+        run: npm test
+
+      - name: Commit compatible dependency updates
+        run: |
+          if ! git diff --quiet -- package.json package-lock.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package.json package-lock.json
+            git commit -m "Apply compatible dependency security updates [skip ci]"
+            git push origin remediation/helix-audit-2026-12-24
+          else
+            echo "No compatible dependency updates were required."
+          fi
+
+      - name: Report remaining production dependency advisories
+        run: npm audit --omit=dev
