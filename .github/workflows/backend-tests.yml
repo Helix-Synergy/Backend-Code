@@ -20,6 +20,8 @@ jobs:
   test:
     name: Install and run automated tests
     runs-on: ubuntu-latest
+    env:
+      JWT_SECRET: ci-only-test-secret-not-for-production
     timeout-minutes: 15
     steps:
       - name: Check out repository
