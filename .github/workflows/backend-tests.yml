@@ -38,3 +38,6 @@ jobs:
 
       - name: Run automated tests
         run: npm test
+
+      - name: Report production dependency vulnerabilities
+        run: npm audit --omit=dev || true
